@@ -26,6 +26,7 @@ from modules.conversation_memory import (
 )
 from modules.intent_loader import get_intent_loader
 from modules.supabase_gateway import get_supabase_client
+from modules.live_inventory import delivery_fee_for
 
 _SEARCH_INTENTS = {
     "search_product", "sale_query", "recommend", "check_availability",
@@ -229,6 +230,7 @@ def _parse_inventory_snippet(snippet: str) -> dict[str, object] | None:
             color_text = part.replace("color:", "").strip()
         if part.startswith("price:"):
             price_text = part.replace("price:", "").replace("$", "").strip()
+            price_text = re.sub(r"^(\d+)\.0+$", r"\1", price_text)  # "$60.0" -> "$60"
         if part.startswith("sizes:"):
             sizes_text = part.replace("sizes:", "").strip()
     if not type_text and len(parts) >= 3:
@@ -260,7 +262,11 @@ def _parse_inventory_snippet(snippet: str) -> dict[str, object] | None:
     size_tokens = re.findall(r"\d+(?:\.\d+)?", sizes_text)
     size_set = {token for token in size_tokens}
 
-    label = f"{name_part} ({type_text})"
+    # Colour is part of the label so two colours of the same model stay separate.
+    if color_text and color_text.lower() != "unknown":
+        label = f"{name_part} ({type_text}, {color_text})"
+    else:
+        label = f"{name_part} ({type_text})"
     if price_text:
         label = f"{label} ${price_text}"
 
@@ -305,18 +311,22 @@ def _format_catalog_card(parsed: dict[str, object]) -> str:
 
 
 def _extract_catalog_cards_from_snippets(snippets: list[str]) -> list[str]:
-    cards: list[str] = []
-    seen: set[str] = set()
+    # One card per product label (name, type, colour and price), so different
+    # colours or prices of a generic name like "Running Shoes" stay visible,
+    # and the sizes of identical stock rows are merged on one card.
+    merged: dict[str, dict[str, object]] = {}
     for snippet in snippets:
         parsed = _parse_inventory_snippet(snippet)
         if not parsed:
             continue
-        dedupe_key = str(parsed.get("name"))
-        if dedupe_key in seen:
+        key = str(parsed.get("label"))
+        if key in merged:
+            sizes = set(merged[key].get("sizes") or set())
+            sizes.update(set(parsed.get("sizes") or set()))
+            merged[key]["sizes"] = sizes
             continue
-        seen.add(dedupe_key)
-        cards.append(_format_catalog_card(parsed))
-    return cards
+        merged[key] = parsed
+    return [_format_catalog_card(parsed) for parsed in merged.values()]
 
 
 def _snippet_has_size(snippet: str, size_label: str) -> bool:
@@ -425,7 +435,9 @@ def _compute_cart_totals(cart_items: list[str]) -> tuple[float, float, float]:
         match = re.search(r"\$(\d+(?:\.\d+)?)", item)
         if match:
             subtotal += float(match.group(1))
-    delivery_fee = 4.0
+    # Uses the live store settings (fee and free-delivery threshold) when the
+    # live inventory is switched on, otherwise the $4 default.
+    delivery_fee = delivery_fee_for(subtotal, default_fee=4.0)
     total = subtotal + delivery_fee
     return subtotal, delivery_fee, total
 
@@ -653,7 +665,18 @@ class TelegramBotRunner:
         return re.sub(r"^(\S+) \1\b", r"\1", key)
 
     def _lookup_product(self, label: str) -> Dict[str, object] | None:
-        return self._product_index().get(self._label_key(label))
+        index = self._product_index()
+        key = self._label_key(label)
+        if key in index:
+            return index[key]
+
+        # Fall back to a match without the colour, but only when it is unambiguous.
+        def _without_colour(value: str) -> str:
+            return re.sub(r"\(([^,()]*),[^()]*\)", r"(\1)", value)
+
+        wanted = _without_colour(key)
+        matches = [meta for k, meta in index.items() if _without_colour(k) == wanted]
+        return matches[0] if len(matches) == 1 else None
 
     def _product_index(self) -> Dict[str, Dict[str, object]]:
         """Map each product's display label to its ID, in-stock sizes and price."""
@@ -668,14 +691,26 @@ class TelegramBotRunner:
             parsed = _parse_inventory_snippet(snippet)
             if not parsed:
                 continue
-            label = self._label_key(str(parsed.get("label")))
-            index[label] = {
-                "product_id": str(row.get("id", "")),
-                "sizes": sizes,
-                "name": parsed.get("name"),
-                "type": parsed.get("type"),
-                "price": parsed.get("price"),
-            }
+            full_label = str(parsed.get("label"))
+            key = self._label_key(full_label)
+            # Several stock rows can share one label (same model, colour and price
+            # in different sizes), so sizes are merged and each size keeps its own ID.
+            entry = index.setdefault(
+                key,
+                {
+                    "product_id": str(row.get("id", "")),
+                    "sizes": [],
+                    "ids_by_size": {},
+                    "base": re.sub(r"\s*\$\d+(?:\.\d+)?\s*$", "", full_label).strip(),
+                    "price": parsed.get("price"),
+                },
+            )
+            for size in sizes:
+                if size not in entry["ids_by_size"]:  # type: ignore[operator]
+                    entry["ids_by_size"][size] = str(row.get("id", ""))  # type: ignore[index]
+                    entry["sizes"].append(size)  # type: ignore[union-attr]
+        for entry in index.values():
+            entry["sizes"] = _sorted_size_labels(set(entry["sizes"]))  # type: ignore[arg-type]
         return index
 
     @staticmethod
@@ -696,15 +731,16 @@ class TelegramBotRunner:
 
     @staticmethod
     def _cart_line(meta: Dict[str, object], size: str) -> str:
-        name = re.sub(r"^(\S+) \1\b", r"\1", str(meta.get("name") or ""), flags=re.IGNORECASE)
+        base = re.sub(r"^(\S+) \1\b", r"\1", str(meta.get("base") or ""), flags=re.IGNORECASE)
         price = re.sub(r"\$(\d+)\.0+\b", r"$\1", str(meta.get("price") or ""))
-        return f"{name} ({meta.get('type')}) size {size} {price}".strip()
+        return f"{base} size {size} {price}".strip()
 
     def _put_in_bag(self, state: ChatState, meta: Dict[str, object], size: str) -> str:
         line = self._cart_line(meta, size)
         if line not in state.bag:
             state.bag.append(line)
-        state.bag_product_ids[line] = str(meta.get("product_id") or "")
+        ids_by_size = meta.get("ids_by_size") or {}
+        state.bag_product_ids[line] = str(ids_by_size.get(size) or meta.get("product_id") or "")  # type: ignore[union-attr]
         return line
 
     def _size_prompt(self, state: ChatState, label: str) -> str:

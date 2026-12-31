@@ -272,6 +272,24 @@ class Retriever:
         return chunks
 
     def _load_inventory_rows(self) -> List[Dict[str, object]]:
+        # Live stock from the store database when FLEX_INVENTORY_SOURCE=supabase.
+        if self.inventory_path == INVENTORY_PATH:
+            from .live_inventory import get_live_inventory
+
+            live = get_live_inventory()
+            if live is not None:
+                live_rows = live.products()
+                if live_rows:
+                    normalized_live: List[Dict[str, object]] = []
+                    for live_row in live_rows:
+                        normalized_row = self._normalize_inventory_row(live_row)
+                        for extra in ("on_sale", "original_price", "category"):
+                            if extra in live_row:
+                                normalized_row[extra] = live_row[extra]
+                        normalized_live.append(normalized_row)
+                    return normalized_live
+                print("Warning: live inventory returned nothing; using data/inventory.json.")
+
         if not self.inventory_path.exists():
             return []
 
@@ -417,6 +435,9 @@ class Retriever:
     def _allow_sale_row(self, row: Dict[str, object], intent: str | None) -> bool:
         if intent != "sale_query":
             return True
+        if "on_sale" in row:
+            # Live database: the website's own sale flag decides.
+            return bool(row.get("on_sale"))
         try:
             return float(row.get("price", 0)) == 39.0
         except (TypeError, ValueError):
@@ -802,6 +823,8 @@ class Retriever:
             picked = [snippet for score, _, _, snippet in scored if score > 0][:top_k]
 
         # Deterministic fallback for broad recommendation intents.
-        if not picked and intent in {"recommend", "recommend_fallback_keywords", "search_product"}:
+        # Sale rows already passed the sale filter, so show them even with a zero score
+        # (live stock is often one pair per size, which scores as low stock).
+        if not picked and intent in {"recommend", "recommend_fallback_keywords", "search_product", "sale_query"}:
             return [snippet for _, _, _, snippet in scored[: min(top_k, len(scored))]]
         return picked
