@@ -25,7 +25,10 @@ A production-oriented AI shoe store assistant that supports product discovery, c
    - or install project dependencies manually.
 4. Configure environment variables:
    - `FLEX_TELEGRAM_BOT_TOKEN` (required for Telegram mode)
-   - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (optional, for persistence)
+   - `FLEX_ADMIN_TELEGRAM_CHAT_ID` (required: the Telegram chat that receives new orders)
+   - `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (optional, for persistence; the legacy `SUPABASE_SERVICE_ROLE_KEY` still works)
+   - `SUPABASE_ORDER_ID_RPC` (optional: database function that returns the next order ID, such as `generate_order_id`)
+   - `FLEX_RATE_LIMIT_PER_MINUTE`, `FLEX_MAX_ORDERS_PER_DAY`, `FLEX_MAX_INPUT_CHARS`, `FLEX_LOG_RETENTION_DAYS` (optional limits; defaults 20, 3, 1000, 30)
 
 ## Usage
 - Local chat mode:

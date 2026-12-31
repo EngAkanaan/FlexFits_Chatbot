@@ -594,7 +594,8 @@ def test_intent_to_order_with_number_adds_selected_last_result():
 
     runner.process_update({"message": {"chat": {"id": 99}, "text": "i need to order 2"}})
 
-    assert state.bag == ["Asics GEL-Kayano 28 (Running Shoes) $39"]
+    # The only in-stock size is picked automatically and saved on the cart line.
+    assert state.bag == ["Asics GEL-Kayano 28 (Running Shoes) size 41.5 $39"]
     assert state.order_stage == "name"
     assert sent
     assert "full name" in sent[-1].lower()

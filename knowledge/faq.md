@@ -2,7 +2,7 @@
 
 ## Delivery In Lebanon
 - FLEX Fits delivers across Lebanon.
-- Delivery add-on for order total is fixed at .
+- Delivery add-on for order total is fixed at $4.
 - Nelly can explain delivery details and continue checkout in the same chat.
 - Nelly collects governorate, city, village, street, and building during checkout.
 - Delivery timeline: 4-6 business days.

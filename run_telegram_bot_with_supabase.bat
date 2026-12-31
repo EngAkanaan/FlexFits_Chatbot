@@ -16,6 +16,13 @@ IF NOT DEFINED FLEX_TELEGRAM_BOT_TOKEN (
     EXIT /B 1
 )
 
+IF NOT DEFINED FLEX_ADMIN_TELEGRAM_CHAT_ID (
+    ECHO ERROR: FLEX_ADMIN_TELEGRAM_CHAT_ID is not set!
+    ECHO Please set it to the Telegram chat ID that receives new orders:
+    ECHO   set FLEX_ADMIN_TELEGRAM_CHAT_ID=123456789
+    EXIT /B 1
+)
+
 IF NOT DEFINED SUPABASE_URL (
     ECHO ERROR: SUPABASE_URL is not set!
     ECHO Please set it before running this script:

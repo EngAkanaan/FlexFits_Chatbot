@@ -21,7 +21,7 @@ _PRONOUN_PATTERN = re.compile(
 
 def _memory_path(chat_id: str) -> Path:
     MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-    return MEMORY_DIR / f"{chat_id}.json"
+    return MEMORY_DIR / f"{_safe_chat_key(chat_id)}.json"
 
 
 def _load_memory_raw(chat_id: str) -> Dict[str, object]:
@@ -36,11 +36,25 @@ def _load_memory_raw(chat_id: str) -> Dict[str, object]:
 
 
 def load_memory(chat_id: str) -> Dict[str, object]:
-    """Load memory and auto-clear stale sessions older than DEFAULT_MEMORY_TTL_DAYS."""
+    """
+    Load memory and auto-clear stale sessions older than DEFAULT_MEMORY_TTL_DAYS.
+    The saved delivery profile is kept, as its docstring promises.
+    """
     if is_session_expired(chat_id, DEFAULT_MEMORY_TTL_DAYS):
-        clear_session_memory(chat_id)
-        return {}
+        raw = _load_memory_raw(chat_id)
+        profile = raw.get("saved_delivery_profile")
+        kept: Dict[str, object] = {}
+        if isinstance(profile, dict) and profile:
+            kept["saved_delivery_profile"] = profile
+        save_memory(chat_id, kept)
+        return dict(kept)
     return _load_memory_raw(chat_id)
+
+
+def _safe_chat_key(chat_id: str) -> str:
+    """Keep memory file names to digits, letters, '-' and '_' only."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", str(chat_id))
+    return cleaned or "unknown"
 
 
 def save_memory(chat_id: str, data: Dict[str, object]) -> None:

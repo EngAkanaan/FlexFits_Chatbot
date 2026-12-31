@@ -68,8 +68,10 @@ def test_checkout_state_machine_collects_fields_then_asks_confirmation() -> None
     assert state.conversation_state == STATE_CHECKOUT
     assert state.order_stage == "name"
 
-    # Fill 5 required fields
+    # Fill the required fields (name, phone, email, then location)
     runner.process_update({"message": {"chat": {"id": chat_id}, "text": "John Doe"}})
+    runner.process_update({"message": {"chat": {"id": chat_id}, "text": "70 123 456"}})
+    runner.process_update({"message": {"chat": {"id": chat_id}, "text": "john@example.com"}})
     runner.process_update({"message": {"chat": {"id": chat_id}, "text": "Mount Lebanon"}})
     runner.process_update({"message": {"chat": {"id": chat_id}, "text": "Jounieh"}})
     runner.process_update({"message": {"chat": {"id": chat_id}, "text": "Sahel Alma"}})
@@ -92,7 +94,7 @@ def test_confirm_order_yes_clears_cart() -> None:
 
     runner.send_message = lambda chat_id, text: sent_messages.append(text)  # type: ignore[method-assign]
     runner._append_chat_log = lambda chat_id, role, text: None  # type: ignore[method-assign]
-    runner._send_order_to_admin = lambda chat_id, order_data: None  # type: ignore[method-assign]
+    runner._send_order_to_admin = lambda chat_id, order_data, order_ref="": None  # type: ignore[method-assign]
 
     chat_id = 556
     state = runner._get_chat_state(chat_id)
@@ -102,6 +104,8 @@ def test_confirm_order_yes_clears_cart() -> None:
     for text in [
         "checkout",
         "John Doe",
+        "70123456",
+        "john@example.com",
         "Mount Lebanon",
         "Jounieh",
         "Sahel Alma",
